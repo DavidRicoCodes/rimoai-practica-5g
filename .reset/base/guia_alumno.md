@@ -1,8 +1,80 @@
 # Práctica de laboratorio: despliegue y diagnóstico de una red 5G SA emulada
 
+## Preparar el equipo
+
+La práctica se ejecuta en **Ubuntu 22.04 de 64 bits sobre un procesador x86-64 (Intel o AMD)**.
+Puedes usar tu portátil personal. Prepara el equipo, obtén el material y completa la instalación y
+la compilación (apartados 5.1 a 5.7) **antes de la primera sesión**: la compilación tarda entre 30
+y 90 minutos y descarga varios GB.
+
+| Tu equipo | Qué hacer |
+| --- | --- |
+| Ubuntu 22.04 instalado de forma nativa | Úsalo directamente. |
+| Windows o Linux con procesador Intel o AMD | Crea una máquina virtual con Ubuntu 22.04. |
+| Mac con procesador Intel | Crea una máquina virtual con VirtualBox o VMware Fusion. |
+| Mac con Apple Silicon (M1, M2, M3, M4...) | No es compatible: la práctica necesita x86-64 y la emulación es demasiado lenta para que gNB y UE funcionen en tiempo real. Trabaja con el equipo de un compañero o consulta al profesor. |
+
+Usa exactamente Ubuntu 22.04: con otras versiones cambian los paquetes y la compilación puede
+fallar. No utilices WSL2 ni Docker Desktop: la práctica no está validada en ellos, porque gNB y UE
+necesitan SCTP, interfaces TUN y acceso directo a la red del sistema.
+
+### Crear la máquina virtual
+
+1. Instala **VirtualBox 7** (gratuito, `https://www.virtualbox.org`) o **VMware Workstation Pro**
+   / **VMware Fusion** (gratuitos para uso personal).
+2. Descarga la imagen **Ubuntu 22.04 LTS Desktop (64-bit)**, fichero
+   `ubuntu-22.04.x-desktop-amd64.iso`, desde `https://releases.ubuntu.com/22.04/`.
+3. Crea una máquina virtual nueva de tipo Linux / Ubuntu (64-bit) con estos recursos:
+
+| Recurso | Valor |
+| --- | --- |
+| CPU | Ocho vCPU recomendadas, con el mínimo indicado en el apartado 5.1. No asignes más que los núcleos físicos del portátil. |
+| RAM | La indicada en el apartado 5.1, dejando al menos 4 GB libres para tu sistema. Un portátil con 8 GB de RAM en total no es suficiente: trabaja con el equipo de un compañero. |
+| Disco | 60 GB de reserva dinámica: Ubuntu ocupa unos 10 GB y la práctica necesita unos 20 GB más para fuentes, compilaciones e imágenes Docker. |
+| Red | NAT, la opción por defecto. |
+
+4. Instala Ubuntu desde la imagen. El usuario que crees durante la instalación tendrá permisos
+   de `sudo`.
+5. Actualiza el sistema y reinicia la máquina virtual:
+
+```bash
+sudo apt-get update
+sudo apt-get -y upgrade
+sudo reboot
+```
+
+6. **OPCIONAL:** instala las herramientas del invitado para copiar y pegar entre tu equipo y la
+   máquina virtual y ajustar la resolución. En VMware basta con:
+
+```bash
+sudo apt-get install -y open-vm-tools-desktop
+```
+
+En VirtualBox, instala primero `build-essential` y `bzip2` con `apt-get` y después usa el menú
+**Dispositivos → Insertar imagen de CD de las Guest Additions**.
+
+Cuando termines la compilación (apartado 5.7), apaga la máquina virtual y crea una **instantánea
+(snapshot)**. Si algo se estropea durante la práctica, podrás volver a ese punto sin recompilar.
+
+### Problemas habituales con la máquina virtual
+
+- **La máquina virtual no arranca o solo ofrece sistemas de 32 bits:** activa la virtualización
+  del procesador (Intel VT-x o AMD-V / SVM) en la BIOS/UEFI del portátil.
+- **VirtualBox muestra una tortuga verde en la barra de estado (Windows):** se está ejecutando
+  sobre Hyper-V y la máquina virtual irá muy lenta. Desactiva en **Características de Windows**
+  las opciones **Hyper-V** y **Plataforma de máquina virtual** y reinicia. Esto deshabilita WSL2
+  y Docker Desktop mientras estén desactivadas. Si el problema persiste, consulta al profesor.
+- **Clona el material dentro del disco de la máquina virtual** (`~/RIMoai`), nunca en una
+  carpeta compartida con tu equipo: las carpetas compartidas no conservan los permisos de
+  ejecución ni los enlaces simbólicos.
+- **La compilación de OCUDU se interrumpe por falta de memoria:** repite la orden de compilación
+  del apartado 5.6 cambiando `-j"$(nproc)"` por `-j2`.
+- **Durante la práctica**, cierra otras aplicaciones del portátil: gNB y UE procesan muestras de
+  radio en tiempo real y son sensibles a la falta de CPU.
+
 ## Obtener el material
 
-La versión oficial de la práctica se distribuye mediante el tag `practica-5g-v1.1.0` de un
+La versión oficial de la práctica se distribuye mediante el tag `practica-5g-v1.2.0` de un
 repositorio público. En una máquina que todavía no tenga Git:
 
 ```bash
@@ -10,7 +82,7 @@ sudo apt-get update
 sudo apt-get install -y git
 
 git clone --depth 1 \
-  --branch practica-5g-v1.1.0 \
+  --branch practica-5g-v1.2.0 \
   https://github.com/DavidRicoCodes/rimoai-practica-5g.git \
   ~/RIMoai
 
@@ -27,12 +99,12 @@ hayas empezado a resolver la práctica: una segunda ejecución se bloquea para e
 No utilices `git pull` durante la práctica. Las actualizaciones se publicarán con un tag nuevo y
 se instalarán mediante una clonación limpia.
 
-Si el profesor proporciona el archivo alternativo `rimoai-practica-5g-v1.1.0.tar.gz`,
+**OPCIONAL:** Si el profesor proporciona el archivo alternativo `rimoai-practica-5g-v1.2.0.tar.gz`,
 descarga también su fichero `.sha256` y ejecuta:
 
 ```bash
-sha256sum -c rimoai-practica-5g-v1.1.0.tar.gz.sha256
-tar -xzf rimoai-practica-5g-v1.1.0.tar.gz -C ~
+sha256sum -c rimoai-practica-5g-v1.2.0.tar.gz.sha256
+tar -xzf rimoai-practica-5g-v1.2.0.tar.gz -C ~
 cd ~/RIMoai
 ./setup_inicial.sh
 export PRACTICA_DIR="$PWD"
@@ -181,16 +253,17 @@ espacio de usuarios `10.45.0.0/16`, dentro del cual el perfil del abonado asigna
 `10.45.1.2`. Esa dirección no se configura directamente en la interfaz TUN: aparecerá cuando la
 sesión PDU sea aceptada.
 
-## 5. Preparación del puesto
+## 5. Setup inicial
 
 ### 5.1. Requisitos
 
 - Ubuntu 22.04 x86-64.
 - Usuario con acceso a `sudo`.
 - Acceso a Internet durante la instalación y el primer build.
-- Al menos 12 GB de RAM recomendados.
-- Ocho vCPU recomendadas en una máquina virtual; cuatro son el mínimo y pueden resultar justas
-  según el rendimiento del host.
+- 12 GB de RAM recomendados; 8 GB como mínimo.
+- Ocho vCPU recomendadas en una máquina virtual; seis son el mínimo y pueden resultar justas
+  según el rendimiento del equipo.
+- 20 GB libres en disco para fuentes, compilaciones e imágenes Docker.
 - Tres terminales o sesiones `screen`.
 
 No ejecutes simultáneamente varias copias de la práctica: compartirían nombres, interfaces,
@@ -251,15 +324,11 @@ sudo apt-get install -y docker-ce docker-ce-cli containerd.io \
 sudo systemctl enable --now docker
 ```
 
-Este bloque utiliza el formato Deb822, con un dato por línea, para que las líneas visuales de un
-PDF no puedan partir la entrada de Docker. Si existe un `docker.list` de un intento anterior, se
-conserva como `docker.list.disabled` y deja de bloquear APT.
-
 Docker Engine ejecutará el contenedor del core. El plugin Compose interpreta
 `core/docker-compose.yml` para construir la imagen, crear la red virtual, asignar la dirección
 del contenedor y aplicar sus variables de entorno. Instalar Docker no arranca todavía la red 5G.
 
-Si quieres utilizar Docker sin `sudo`, añade tu usuario al grupo y vuelve a iniciar sesión:
+**OPCIONAL:** Si quieres utilizar Docker sin `sudo`, añade tu usuario al grupo y vuelve a iniciar sesión:
 
 ```bash
 sudo usermod -aG docker "$USER"
@@ -341,8 +410,6 @@ construye su UE 5G, cuyo ejecutable es `nr-uesoftmodem`:
 - `-w ZMQ` incorpora el dispositivo de radio ZMQ y genera `liboai_zmqdevif.so`.
 - `--ninja` utiliza Ninja como generador desde la primera configuración del UE.
 
-No añadas `-w ZMQ` al primer comando: hacerlo configuraría prematuramente el mismo directorio
-con el generador predeterminado y después CMake rechazaría el cambio a Ninja.
 
 Comprobación:
 
@@ -374,7 +441,9 @@ práctica.
 
 ## 6. Ejecución de los componentes
 
-La práctica utiliza tres terminales. Puedes usar `screen`; para separar una sesión pulsa
+La práctica utiliza tres terminales.
+
+**OPCIONAL:** Puedes usar `screen`; para separar una sesión pulsa
 `Ctrl+A` y después `D`, y para recuperarla utiliza `screen -r NOMBRE`.
 
 Los tres procesos permanecen activos y producen logs simultáneamente. Separarlos permite
@@ -418,8 +487,8 @@ La opción `-O` entrega al softmodem la configuración del UE. El gNB debe estar
 porque el UE comienza inmediatamente a buscar la señal virtual y a ejecutar los procedimientos
 de acceso. En las repeticiones, detén ambos extremos y conserva el orden gNB → UE al arrancar.
 
-No corrijas todos los parámetros antes de ejecutar. La observación de los estados intermedios
-forma parte de la práctica.
+**No corrijas todos los parámetros antes de ejecutar. La observación de los estados intermedios
+forma parte de la práctica.**
 
 ## 7. Desarrollo por hitos
 
@@ -443,9 +512,7 @@ Consigue que Open5GS arranque con la red Docker requerida. Demuestra:
 - Dirección del bridge del host.
 - Coherencia de la identidad de red anunciada por el core.
 
-La evidencia solo será válida si muestra exactamente la subred `10.53.1.0/24`, el contenedor
-`10.53.1.2` y el bridge `10.53.1.1`. Una red privada distinta puede ser técnicamente coherente,
-pero no cumple la topología requerida por este laboratorio.
+La evidencia solo será válida si muestra exactamente los parámetros especificados en el **punto 4 de la guía.**
 
 El estado saludable no implica que el gNB pueda conectarse todavía.
 
@@ -486,21 +553,20 @@ Provisiona el abonado final eligiendo una de estas rutas:
 3. **CSV declarativo:** parte del ejemplo incluido y configura el arranque para importar tu
    fichero.
 
-El argumento puntual de `add_users.py` utiliza este esquema genérico:
+Los parámetros que debes configurar son:
 
 ```text
-IMSI,Ki,tipo_OP,OP_u_OPc,AMF,QCI,IPv4
+IMSI
+Ki
+tipo de OP
+OP/OPc
+AMF
+QCI
+IPv4
 ```
 
-El CSV emplea las mismas columnas precedidas por un nombre descriptivo del UE:
-
-```text
-nombre,IMSI,Ki,tipo_OP,OP_u_OPc,AMF,QCI,IPv4
-```
-
-`tipo_OP` indica si el campo siguiente contiene OP u OPc; QCI selecciona la clase de QoS del
-perfil y la IPv4 es la dirección estática que el core asignará durante la sesión. Estos esquemas
-no sustituyen la decisión de qué valores debe tener el abonado ni cómo invocar el método elegido.
+`tipo de OP` indica si el campo siguiente contiene OP u OPc; QCI selecciona la clase de QoS del
+perfil y la IPv4 es la dirección estática que el core asignará durante la sesión. 
 
 Debes justificar la ruta elegida y comprobar que el core contiene el IMSI, seguridad, slice,
 DNN e IP exigidos.
@@ -608,18 +674,5 @@ grupo deberá mostrar y explicar:
 
 El profesor puede pedir que repitas cualquier comprobación o que expliques qué interfaz o plano
 de la arquitectura interviene.
-
-### Rúbrica resumida
-
-| Bloque | Peso |
-| --- | ---: |
-| Core y topología IP | 15 % |
-| N2 y coherencia de PLMN | 15 % |
-| ZMQ y sincronización | 15 % |
-| Abonado y autenticación | 20 % |
-| Sesión PDU y DNN | 15 % |
-| TUN y conectividad | 15 % |
-| Explicación y diagnóstico | 5 % |
-| **Total** | **100 %** |
 
 Mostrar únicamente una configuración final funcional no demuestra la resolución de los hitos.
